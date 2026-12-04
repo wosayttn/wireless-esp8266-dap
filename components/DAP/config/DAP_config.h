@@ -765,6 +765,7 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE(void)
 #elif defined CONFIG_IDF_TARGET_ESP32C3
   SWDIO_OUT_ENABLE();
 #elif defined CONFIG_IDF_TARGET_ESP32S3
+  gpio_ll_output_enable(&GPIO, PIN_SWDIO_MOSI);
 #endif
 }
 
@@ -784,6 +785,7 @@ __STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void)
 #elif defined CONFIG_IDF_TARGET_ESP32C3
   SWDIO_OUT_DISABLE();
 #elif defined CONFIG_IDF_TARGET_ESP32S3
+  gpio_ll_output_disable(&GPIO, PIN_SWDIO_MOSI);
 #endif
 }
 
@@ -1023,9 +1025,9 @@ __STATIC_INLINE void DAP_SETUP(void)
    * on the board and select the appropriate drive strength.
    */
 #if defined (CONFIG_IDF_TARGET_ESP32S3) || defined (CONFIG_IDF_TARGET_ESP32C3)
-  // 5mA for esp32c3/esp32s3
-  gpio_ll_set_drive_capability(&GPIO, PIN_SWCLK, GPIO_DRIVE_CAP_0);
-  gpio_ll_set_drive_capability(&GPIO, PIN_SWDIO_MOSI, GPIO_DRIVE_CAP_0);
+  gpio_ll_set_drive_capability(&GPIO, PIN_SWCLK, GPIO_DRIVE_CAP_2);
+  gpio_ll_set_drive_capability(&GPIO, PIN_SWDIO_MOSI, GPIO_DRIVE_CAP_2);
+  gpio_ll_input_enable(&GPIO, PIN_nRESET);
 #endif
 
   PORT_OFF();
@@ -1043,9 +1045,9 @@ __STATIC_INLINE uint8_t RESET_TARGET(void)
 {
 
   PIN_nRESET_OUT(0);
-  dap_os_delay(2);
+  dap_os_delay(20);
   PIN_nRESET_OUT(1);
-  dap_os_delay(2);
+  dap_os_delay(20);
   return (1U); // OK
 }
 

@@ -1220,4 +1220,94 @@ uint8_t swd_set_target_state_sw(target_state_t state)
 
     return 1;
 }
+
+// Non-destructive boot-time probe: read ARM DP IDCODE and Nuvoton NuMicro SYS_PDID.
+// Returns: 0 = no SWD target, 1 = DP IDCODE read only (PDID unreadable), 2 = DP IDCODE + PDID read OK.
+uint8_t swd_probe_nuvoton_pdid(uint32_t *dp_idcode, uint32_t *pdid, uint32_t *pdid_addr)
+{
+    uint8_t result = 0;
+    uint32_t id = 0;
+    uint32_t val = 0;
+    uint32_t tmp = 0;
+    uint8_t idle_zero = 0x00;
+
+    if (dp_idcode) *dp_idcode = 0;
+    if (pdid) *pdid = 0;
+    if (pdid_addr) *pdid_addr = 0;
+
+    dap_state.select = 0xffffffff;
+    dap_state.csw = 0xffffffff;
+
+    swd_init();
+
+    // JTAG-to-SWD switch sequence and DP IDCODE read (no hardware reset)
+    swd_reset();
+    swd_switch(0xE79E);
+    swd_reset();
+    SWJ_Sequence(8, &idle_zero);
+
+    if (!swd_read_dp(DP_IDCODE, &id) || id == 0 || id == 0xFFFFFFFFU) {
+        goto cleanup;
+    }
+
+    if (dp_idcode) *dp_idcode = id;
+    result = 1;
+
+    if (!swd_clear_errors()) {
+        goto cleanup;
+    }
+    if (!swd_write_dp(DP_SELECT, 0)) {
+        goto cleanup;
+    }
+    if (!swd_write_dp(DP_CTRL_STAT, CSYSPWRUPREQ | CDBGPWRUPREQ)) {
+        goto cleanup;
+    }
+
+    int i;
+    for (i = 0; i < 100; i++) {
+        if (!swd_read_dp(DP_CTRL_STAT, &tmp)) {
+            goto cleanup;
+        }
+        if ((tmp & (CDBGPWRUPACK | CSYSPWRUPACK)) == (CDBGPWRUPACK | CSYSPWRUPACK)) {
+            break;
+        }
+    }
+    if (i == 100) {
+        goto cleanup;
+    }
+
+    if (!swd_write_dp(DP_CTRL_STAT, CSYSPWRUPREQ | CDBGPWRUPREQ | TRNNORMAL | MASKLANE)) {
+        goto cleanup;
+    }
+    if (!swd_write_dp(DP_SELECT, 0)) {
+        goto cleanup;
+    }
+
+    // Try modern NuMicro SYS_PDID (0x40000000: M2L31/M031/M2354/M460/M55M1...),
+    // then legacy NuMicro GCR_PDID (0x50000000: M051/NUC1xx...)
+    static const uint32_t pdid_candidates[] = { 0x40000000U, 0x50000000U };
+    for (size_t idx = 0; idx < sizeof(pdid_candidates) / sizeof(pdid_candidates[0]); idx++) {
+        uint32_t addr = pdid_candidates[idx];
+        dap_state.select = 0xffffffff;
+        dap_state.csw = 0xffffffff;
+        if (swd_read_word(addr, &val) && val != 0 && val != 0xFFFFFFFFU) {
+            if (pdid) *pdid = val;
+            if (pdid_addr) *pdid_addr = addr;
+            result = 2;
+            break;
+        }
+        swd_clear_errors();
+    }
+
+    swd_clear_errors();
+    swd_write_dp(DP_SELECT, 0);
+
+cleanup:
+    swd_off();
+#if defined CONFIG_IDF_TARGET_ESP32S3
+    gpio_ll_output_disable(&GPIO, PIN_SWCLK);
+    gpio_ll_output_disable(&GPIO, PIN_SWDIO_MOSI);
+#endif
+    return result;
+}
 #endif

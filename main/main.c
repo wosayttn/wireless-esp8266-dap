@@ -8,6 +8,7 @@
 */
 #include <string.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <sys/param.h>
 
 #include "sdkconfig.h"
@@ -21,6 +22,7 @@
 #include "main/wifi_handle.h"
 
 #include "components/corsacOTA/src/corsacOTA.h"
+#include "components/DAP/include/swd_host.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -103,9 +105,26 @@ void app_main() {
 #if (USE_UART_BRIDGE == 1)
     uart_bridge_init();
 #endif
-    wifi_init();
     DAP_Setup();
     timer_init();
+
+    {
+        uint32_t dp_idcode = 0;
+        uint32_t pdid = 0;
+        uint32_t pdid_addr = 0;
+        uint8_t probe_res = swd_probe_nuvoton_pdid(&dp_idcode, &pdid, &pdid_addr);
+        if (probe_res == 2) {
+            ESP_LOGI("SWD_PROBE", "Target DP_IDCODE=0x%08" PRIX32 ", NuMicro PDID=0x%08" PRIX32 " (@0x%08" PRIX32 ")",
+                     dp_idcode, pdid, pdid_addr);
+        } else if (probe_res == 1) {
+            ESP_LOGW("SWD_PROBE", "Target DP_IDCODE=0x%08" PRIX32 ", but failed to read NuMicro PDID (0x40000000 / 0x50000000)",
+                     dp_idcode);
+        } else {
+            ESP_LOGW("SWD_PROBE", "No SWD target detected at boot");
+        }
+    }
+
+    wifi_init();
 
 #if (USE_MDNS == 1)
     mdns_setup();
@@ -142,7 +161,7 @@ void app_main() {
 #if defined CONFIG_IDF_TARGET_ESP8266
     #define UART_BRIDGE_TASK_STACK_SIZE 1024
 #else
-    #define UART_BRIDGE_TASK_STACK_SIZE 2048
+    #define UART_BRIDGE_TASK_STACK_SIZE 4096
 #endif
 
     //// FIXME: potential stack overflow

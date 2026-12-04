@@ -519,20 +519,21 @@ __FORCEINLINE void DAP_SPI_Deinit()
     gpio_ll_func_sel(&GPIO, GPIO_NUM_12, PIN_FUNC_GPIO);
     gpio_ll_func_sel(&GPIO, GPIO_NUM_11, PIN_FUNC_GPIO); // MOSI
 
-    // SWCLK output
-    GPIO.func_out_sel_cfg[GPIO_NUM_12].func_sel = CORE1_GPIO_OUT1_IDX;
+    // SWCLK output (standard GPIO matrix)
+    GPIO.func_out_sel_cfg[GPIO_NUM_12].func_sel = SIG_GPIO_OUT_IDX;
     GPIO.func_out_sel_cfg[GPIO_NUM_12].oen_sel = 1;
+    gpio_ll_od_disable(&GPIO, GPIO_NUM_12);
+    gpio_ll_input_enable(&GPIO, GPIO_NUM_12);
     gpio_ll_output_enable(&GPIO, GPIO_NUM_12);
 
-    // SWDIO outout
-    GPIO.func_out_sel_cfg[GPIO_NUM_11].func_sel = CORE1_GPIO_OUT0_IDX;
+    // SWDIO output & input (standard GPIO matrix)
+    GPIO.func_out_sel_cfg[GPIO_NUM_11].func_sel = SIG_GPIO_OUT_IDX;
     GPIO.func_out_sel_cfg[GPIO_NUM_11].oen_sel = 1;
-    gpio_ll_output_enable(&GPIO, GPIO_NUM_11);
-
-    // SWDIO input
-    GPIO.func_in_sel_cfg[CORE1_GPIO_IN0_IDX].sig_in_sel = 1;
-    GPIO.func_in_sel_cfg[CORE1_GPIO_IN0_IDX].func_sel = GPIO_NUM_11;
+    gpio_ll_od_disable(&GPIO, GPIO_NUM_11);
+    gpio_ll_pulldown_dis(&GPIO, GPIO_NUM_11);
+    gpio_ll_pullup_en(&GPIO, GPIO_NUM_11);
     gpio_ll_input_enable(&GPIO, GPIO_NUM_11);
+    gpio_ll_output_enable(&GPIO, GPIO_NUM_11);
 }
 #endif
 

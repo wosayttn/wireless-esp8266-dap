@@ -77,8 +77,8 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
     #error unknown hardware
 #endif
 
-#define EVENTS_QUEUE_SIZE 10
-#define UART_BUF_SIZE     512
+#define EVENTS_QUEUE_SIZE 16
+#define UART_BUF_SIZE     2048
 
 #ifdef CALLBACK_DEBUG
 #define debug(s, ...) os_printf("%s: " s "\n", "Cb:", ##__VA_ARGS__)
@@ -100,34 +100,20 @@ static uint8_t uart_read_buffer[UART_BUF_SIZE];
 // use lwip buffer to write back
 static struct netconn *uart_netconn = NULL;
 static bool is_conn_valid = false; // lock free
-static bool is_first_time_recv = false;
 
 void uart_bridge_close() {
+    if (uart_server_events == NULL) {
+        return;
+    }
     netconn_events events;
+    events.nc = NULL;
     events.type = NETCONN_EVT_WIFI_DISCONNECTED;
-    xQueueSend(uart_server_events, &events, 1000);
+    xQueueSend(uart_server_events, &events, pdMS_TO_TICKS(1000));
 }
 
 static void uart_bridge_reset() {
     uart_netconn = NULL;
     is_conn_valid = false;
-}
-
-static int num_digits(int n) {
-    if (n < 10)
-        return 1;
-    if (n < 100)
-        return 2;
-    if (n < 1000)
-        return 3;
-    if (n < 10000)
-        return 4;
-    if (n < 100000)
-        return 5;
-    if (n < 1000000)
-        return 6;
-
-    return 7;
 }
 
 /*
@@ -213,13 +199,36 @@ static void uart_bridge_setup() {
 
 }
 
+static void uart_bridge_flush_rx(struct netconn *conn) {
+    size_t uart_buf_len = 0;
+    ESP_ERROR_CHECK(uart_get_buffered_data_len(UART_BRIDGE_RX, &uart_buf_len));
+    if (uart_buf_len == 0) {
+        return;
+    }
+    if (uart_buf_len > UART_BUF_SIZE) {
+        uart_buf_len = UART_BUF_SIZE;
+    }
+    int read_len = uart_read_bytes(UART_BRIDGE_RX, uart_read_buffer, uart_buf_len, pdMS_TO_TICKS(5));
+    if (read_len > 0) {
+        err_t err = netconn_write(conn, uart_read_buffer, (size_t)read_len, NETCONN_COPY);
+        if (err != ERR_OK) {
+            close_tcp_netconn(conn);
+            uart_bridge_reset();
+        }
+    }
+}
+
 void uart_bridge_init() {
-    uart_server_events = xQueueCreate(EVENTS_QUEUE_SIZE, sizeof(netconn_events));
+    if (uart_server_events == NULL) {
+        uart_server_events = xQueueCreate(EVENTS_QUEUE_SIZE, sizeof(netconn_events));
+    }
 }
 
 void uart_bridge_task(void *arg) {
     uart_bridge_setup();
-    uart_server_events = xQueueCreate(EVENTS_QUEUE_SIZE, sizeof(netconn_events));
+    if (uart_server_events == NULL) {
+        uart_server_events = xQueueCreate(EVENTS_QUEUE_SIZE, sizeof(netconn_events));
+    }
 
     struct netconn *nc = NULL; // To create servers
 
@@ -230,20 +239,15 @@ void uart_bridge_task(void *arg) {
     //
     char *buffer;
     uint16_t len_buf;
-    size_t uart_buf_len;
 
     while (1) {
         netconn_events events;
-        int ret = xQueueReceive(uart_server_events, &events, pdMS_TO_TICKS(100));
+        int ret = xQueueReceive(uart_server_events, &events, pdMS_TO_TICKS(10));
 
         if (ret != pdTRUE) {
-            // timeout
+            // timeout: forward any pending UART RX bytes to TCP client
             if (is_conn_valid) {
-                ESP_ERROR_CHECK(uart_get_buffered_data_len(UART_BRIDGE_RX, &uart_buf_len));
-                uart_buf_len = uart_buf_len > UART_BUF_SIZE ? UART_BUF_SIZE : uart_buf_len;
-                uart_buf_len = uart_read_bytes(UART_BRIDGE_RX, uart_read_buffer, uart_buf_len, pdMS_TO_TICKS(5));
-                // then send data
-                netconn_write(uart_netconn, uart_read_buffer, uart_buf_len, NETCONN_COPY);
+                uart_bridge_flush_rx(uart_netconn);
             }
         } else if (events.type == NETCONN_EVT_WIFI_DISCONNECTED) { // WIFI disconnected
             if (is_conn_valid) {
@@ -271,42 +275,22 @@ void uart_bridge_task(void *arg) {
 
             uart_netconn = nc_in;
             is_conn_valid = true;
-            is_first_time_recv = true;
         } else if (events.nc->state != NETCONN_LISTEN) {
-            // if (events.nc && events.nc->pcb.tcp)
-            //     tcp_nagle_disable(events.nc->pcb.tcp);
-
             uart_netconn = events.nc;
-            // read data from UART
-            ESP_ERROR_CHECK(uart_get_buffered_data_len(UART_BRIDGE_RX, &uart_buf_len));
-            uart_buf_len = uart_buf_len > UART_BUF_SIZE ? UART_BUF_SIZE : uart_buf_len;
-            uart_buf_len = uart_read_bytes(UART_BRIDGE_RX, uart_read_buffer, uart_buf_len, pdMS_TO_TICKS(5));
-            // then send data
-            netconn_write(events.nc, uart_read_buffer, uart_buf_len, NETCONN_COPY);
+            // read data from UART and forward to TCP
+            uart_bridge_flush_rx(events.nc);
+            if (!is_conn_valid) {
+                continue;
+            }
 
-            // try to get data
+            // try to get data from TCP and transparently write to UART
             if ((netconn_recv(events.nc, &netbuf)) == ERR_OK) // data incoming ?
             {
                 do {
                     netbuf_data(netbuf, (void *)&buffer, &len_buf);
-                    // write to uart
-                    if (is_first_time_recv) { // change bard rate
-                        if (len_buf > 1 && len_buf < 8) {
-                            char tmp_buff[8];
-                            memcpy(tmp_buff, buffer, len_buf);
-                            tmp_buff[len_buf] = '\0';
-                            int baudrate = atoi(tmp_buff);
-                            if (baudrate > 0 && baudrate < 2000000 && num_digits(baudrate) == len_buf) {
-                                ESP_LOGI(UART_TAG, "change baud:%d", baudrate);
-                                uart_set_baudrate(UART_BRIDGE_RX, baudrate);
-                                uart_set_baudrate(UART_BRIDGE_TX, baudrate);
-                                is_first_time_recv = false;
-                                continue;
-                            }
-                        }
-                        is_first_time_recv = false;
+                    if (len_buf > 0) {
+                        uart_write_bytes(UART_BRIDGE_TX, (const char *)buffer, len_buf);
                     }
-                    uart_write_bytes(UART_BRIDGE_TX, (const char *)buffer, len_buf);
                 } while (netbuf_next(netbuf) >= 0);
                 netbuf_delete(netbuf);
             } else {

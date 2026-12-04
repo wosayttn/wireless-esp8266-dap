@@ -155,16 +155,7 @@ __STATIC_INLINE __UNUSED void GPIO_PULL_UP_ONLY_SET(int io_num)
 }
 #endif
 
-#if defined CONFIG_IDF_TARGET_ESP32S3
-#define SWCLK_SET() do { asm volatile("ee.set_bit_gpio_out 0x2"); } while (0)
-#define SWCLK_CLR() do { asm volatile("ee.clr_bit_gpio_out 0x2"); } while (0)
-#define SWDIO_SET() do { asm volatile("ee.set_bit_gpio_out 0x1"); } while (0)
-#define SWDIO_CLR() do { asm volatile("ee.clr_bit_gpio_out 0x1"); } while (0)
-#define SWDIO_GET_IN() \
-  ({ \
-    dedic_gpio_cpu_ll_read_in() & 0x1; \
-  })
-#elif defined CONFIG_IDF_TARGET_ESP32C3
+#if defined CONFIG_IDF_TARGET_ESP32C3
 #define SWCLK_SET() do { RV_SET_CSR(CSR_GPIO_OUT_USER, 2); } while(0)
 #define SWCLK_CLR() do { RV_CLEAR_CSR(CSR_GPIO_OUT_USER, 2); } while(0)
 #define SWDIO_SET() do { RV_SET_CSR(CSR_GPIO_OUT_USER, 1); } while (0)

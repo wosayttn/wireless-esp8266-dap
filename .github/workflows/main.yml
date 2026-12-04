@@ -1,6 +1,8 @@
 name: build
 on:
     push:
+      branches:
+      - '**'
       paths-ignore:
       - '**.md'
       - 'circuit'
@@ -8,6 +10,16 @@ on:
       paths-ignore:
       - '**.md'
       - 'circuit'
+    release:
+      types: [published]
+    workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
   build:
@@ -15,7 +27,7 @@ jobs:
     continue-on-error: true
     strategy:
       matrix:
-        target-hardware: [esp8266, esp32, esp32c3, esp32s3]
+        target-hardware: [esp32s3]
 
     steps:
     - uses: actions/checkout@v5
@@ -82,3 +94,15 @@ jobs:
           build/wireless_esp_dap_app.bin
           build/bootloader/bootloader.bin
           build/partition_table/partition-table.bin
+
+    - name: Upload assets to GitHub Release
+      if: github.event_name == 'release'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        zip -j "firmware_${{ matrix.target-hardware }}.zip" \
+          build/wireless_esp_dap_full.bin \
+          build/wireless_esp_dap_app.bin \
+          build/bootloader/bootloader.bin \
+          build/partition_table/partition-table.bin
+        gh release upload "${{ github.event.release.tag_name }}" "firmware_${{ matrix.target-hardware }}.zip" --clobber

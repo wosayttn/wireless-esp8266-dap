@@ -1,4 +1,5 @@
-set(COMPONENT_ADD_INCLUDEDIRS "config include $ENV{IDF_PATH}/components/esp_ringbuf/include/ $ENV{IDF_PATH}/components/")
+file(TO_CMAKE_PATH "$ENV{IDF_PATH}" IDF_PATH_CMAKE)
+set(COMPONENT_ADD_INCLUDEDIRS "config" "include" "${IDF_PATH_CMAKE}/components/esp_ringbuf/include/" "${IDF_PATH_CMAKE}/components/")
 set(COMPONENT_SRCS
     "./source/DAP.c"
     "./source/DAP_vendor.c"
